@@ -74,7 +74,7 @@ async function getPg(): Promise<NeonQueryFunction<false, false>> {
         CREATE TABLE IF NOT EXISTS credits (
           id TEXT PRIMARY KEY,
           title TEXT NOT NULL DEFAULT '',
-          category TEXT NOT NULL CHECK(category IN ('bank-to-truemoney', 'icloud-pawn', 'credit-exchange')),
+          category TEXT NOT NULL CHECK(category IN ('bank-to-truemoney', 'icloud-pawn', 'credit-exchange', 'product-sales')),
           amount_text TEXT NOT NULL DEFAULT '',
           note TEXT NOT NULL DEFAULT '',
           image_filename TEXT NOT NULL,
@@ -84,6 +84,34 @@ async function getPg(): Promise<NeonQueryFunction<false, false>> {
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL
         );
+      `);
+      await sql.query(`
+        DO $$
+        DECLARE
+          c_name text;
+        BEGIN
+          FOR c_name IN
+            SELECT conname
+            FROM pg_constraint
+            WHERE conrelid = 'credits'::regclass
+              AND contype = 'c'
+              AND pg_get_constraintdef(oid) LIKE '%category%'
+              AND pg_get_constraintdef(oid) NOT LIKE '%product-sales%'
+          LOOP
+            EXECUTE format('ALTER TABLE credits DROP CONSTRAINT %I', c_name);
+          END LOOP;
+          IF NOT EXISTS (
+            SELECT 1
+            FROM pg_constraint
+            WHERE conrelid = 'credits'::regclass
+              AND contype = 'c'
+              AND pg_get_constraintdef(oid) LIKE '%product-sales%'
+          ) THEN
+            ALTER TABLE credits
+              ADD CONSTRAINT credits_category_check
+              CHECK (category IN ('bank-to-truemoney', 'icloud-pawn', 'credit-exchange', 'product-sales'));
+          END IF;
+        END $$;
       `);
       await sql.query(`
         CREATE INDEX IF NOT EXISTS idx_credits_order
@@ -134,7 +162,7 @@ function getSqliteDb(): SqliteDbLike {
     CREATE TABLE IF NOT EXISTS credits (
       id TEXT PRIMARY KEY,
       title TEXT NOT NULL DEFAULT '',
-      category TEXT NOT NULL CHECK(category IN ('bank-to-truemoney', 'icloud-pawn', 'credit-exchange')),
+      category TEXT NOT NULL CHECK(category IN ('bank-to-truemoney', 'icloud-pawn', 'credit-exchange', 'product-sales')),
       amount_text TEXT NOT NULL DEFAULT '',
       note TEXT NOT NULL DEFAULT '',
       image_filename TEXT NOT NULL,
@@ -151,6 +179,36 @@ function getSqliteDb(): SqliteDbLike {
     CREATE INDEX IF NOT EXISTS idx_credits_category_order
       ON credits (category, is_pinned DESC, created_at DESC);
   `);
+
+  const schemaRow = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'credits'")
+    .get() as { sql?: string } | undefined;
+
+  if (schemaRow?.sql && !schemaRow.sql.includes("product-sales")) {
+    db.exec(`
+      BEGIN TRANSACTION;
+      CREATE TABLE credits_new (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT '',
+        category TEXT NOT NULL CHECK(category IN ('bank-to-truemoney', 'icloud-pawn', 'credit-exchange', 'product-sales')),
+        amount_text TEXT NOT NULL DEFAULT '',
+        note TEXT NOT NULL DEFAULT '',
+        image_filename TEXT NOT NULL,
+        image_mime TEXT NOT NULL,
+        image_size INTEGER NOT NULL DEFAULT 0,
+        is_pinned INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      INSERT INTO credits_new (id, title, category, amount_text, note, image_filename, image_mime, image_size, is_pinned, created_at, updated_at)
+      SELECT id, title, category, amount_text, note, image_filename, image_mime, image_size, is_pinned, created_at, updated_at FROM credits;
+      DROP TABLE credits;
+      ALTER TABLE credits_new RENAME TO credits;
+      CREATE INDEX IF NOT EXISTS idx_credits_order ON credits (is_pinned DESC, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_credits_category_order ON credits (category, is_pinned DESC, created_at DESC);
+      COMMIT;
+    `);
+  }
 
   sqliteInstance = db;
   return db;
@@ -247,6 +305,7 @@ export async function getCreditStats(): Promise<CreditStats> {
     "bank-to-truemoney": 0,
     "icloud-pawn": 0,
     "credit-exchange": 0,
+    "product-sales": 0,
   };
 
   let rows: Array<{ category: CreditCategoryId; count: number }>;

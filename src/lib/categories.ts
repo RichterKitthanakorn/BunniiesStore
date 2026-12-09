@@ -26,6 +26,15 @@ export const CREDIT_CATEGORIES = [
     activeBg: "bg-amber-600 text-white border-amber-600",
     dotColor: "bg-amber-500",
   },
+  {
+    id: "product-sales",
+    label: "ขายสินค้า",
+    shortLabel: "ขายสินค้า",
+    description: "เครดิตการขายสินค้า จัดส่งจริง รีวิวจากลูกค้าจริง",
+    badgeBg: "bg-sky-50 text-sky-700 border-sky-200",
+    activeBg: "bg-sky-600 text-white border-sky-600",
+    dotColor: "bg-sky-500",
+  },
 ] as const;
 
 export type CreditCategoryId = (typeof CREDIT_CATEGORIES)[number]["id"];
@@ -34,8 +43,14 @@ export const CATEGORY_MAP: Record<CreditCategoryId, (typeof CREDIT_CATEGORIES)[n
   "bank-to-truemoney": CREDIT_CATEGORIES[0],
   "icloud-pawn": CREDIT_CATEGORIES[1],
   "credit-exchange": CREDIT_CATEGORIES[2],
+  "product-sales": CREDIT_CATEGORIES[3],
 };
 
 export function isValidCategory(value: string): value is CreditCategoryId {
-  return value === "bank-to-truemoney" || value === "icloud-pawn" || value === "credit-exchange";
+  return (
+    value === "bank-to-truemoney" ||
+    value === "icloud-pawn" ||
+    value === "credit-exchange" ||
+    value === "product-sales"
+  );
 }

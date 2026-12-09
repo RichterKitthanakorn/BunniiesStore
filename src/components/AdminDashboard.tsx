@@ -16,6 +16,7 @@ import {
   Pin,
   PinOff,
   Search,
+  ShoppingBag,
   Trash2,
   Upload,
   X,
@@ -47,6 +48,7 @@ const CATEGORY_ICON: Record<CreditCategoryId, React.ReactNode> = {
   "bank-to-truemoney": <ArrowRightLeft className="h-4 w-4" />,
   "icloud-pawn": <Cloud className="h-4 w-4" />,
   "credit-exchange": <CreditCard className="h-4 w-4" />,
+  "product-sales": <ShoppingBag className="h-4 w-4" />,
 };
 
 export function AdminDashboard({
@@ -417,7 +419,7 @@ export function AdminDashboard({
         )}
 
         {/* Stats Strip */}
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5 sm:gap-3">
           <div className="rounded-2xl border border-rose-100 bg-white p-3.5">
             <p className="text-xs text-zinc-500">รวมทั้งหมด</p>
             <p className="mt-1 font-[family-name:var(--font-display)] text-2xl font-bold text-rose-600">
@@ -456,7 +458,7 @@ export function AdminDashboard({
               <label className="block text-sm font-semibold text-zinc-800 mb-2">
                 1. เลือกหมวดหมู่เครดิต
               </label>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
                 {CREDIT_CATEGORIES.map((cat) => {
                   const active = uploadCategory === cat.id;
                   return (
@@ -826,7 +828,7 @@ export function AdminDashboard({
                 <label className="block text-xs font-medium text-zinc-600 mb-1.5">
                   หมวดหมู่
                 </label>
-                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                <div className="grid grid-cols-2 gap-1.5">
                   {CREDIT_CATEGORIES.map((cat) => (
                     <button
                       key={cat.id}

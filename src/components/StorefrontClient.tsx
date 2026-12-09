@@ -13,6 +13,7 @@ import {
   Pin,
   Search,
   ShieldCheck,
+  ShoppingBag,
   Square,
   X,
 } from "lucide-react";
@@ -37,6 +38,7 @@ const CATEGORY_ICON: Record<CreditCategoryId, React.ReactNode> = {
   "bank-to-truemoney": <ArrowRightLeft className="h-4 w-4" />,
   "icloud-pawn": <Cloud className="h-4 w-4" />,
   "credit-exchange": <CreditCard className="h-4 w-4" />,
+  "product-sales": <ShoppingBag className="h-4 w-4" />,
 };
 
 export function StorefrontClient({
@@ -132,7 +134,7 @@ export function StorefrontClient({
                 <BadgeCheck className="h-4 w-4 text-rose-500 shrink-0" aria-label="ร้านค้ายืนยันตัวตน" />
               </div>
               <p className="text-[11px] sm:text-xs text-zinc-500 truncate">
-                คลังเครดิตรับแลกเงิน • จำนำไอคราว • แลกสินเชื่อ
+                คลังเครดิตแลกเงิน • จำนำไอคราว • แลกสินเชื่อ • ขายสินค้า
               </p>
             </div>
           </Link>
@@ -186,8 +188,8 @@ export function StorefrontClient({
             </div>
           </div>
 
-          {/* 3 Service Category Summary Pills */}
-          <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+          {/* 4 Service Category Summary Pills */}
+          <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
             {CREDIT_CATEGORIES.map((cat) => {
               const count = stats.byCategory[cat.id] ?? 0;
               const isSelected = activeCategory === cat.id;
@@ -453,10 +455,10 @@ export function StorefrontClient({
       <footer className="border-t border-rose-100 bg-white/80 py-6 text-center text-xs text-zinc-500">
         <div className="mx-auto max-w-6xl px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
           <p className="font-medium text-zinc-700">
-            © {new Date().getFullYear()} Bunniies Store • คลังเครดิตร้านค้าออนไลน์
+            © {new Date().getFullYear()} Bunniies Store • รวมเครดิตร้านค้าออนไลน์
           </p>
           <p>
-            ข้อมูลทั้งหมดได้รับการดูแลและอัปโหลดโดยเจ้าของร้านเพียงผู้เดียว
+            ข้อมูลทั้งหมดคือสลิปการโอนเงินจริงจากลูกค้า
           </p>
         </div>
       </footer>

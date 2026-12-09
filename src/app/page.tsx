@@ -17,6 +17,7 @@ export default async function HomePage() {
       "bank-to-truemoney": 0,
       "icloud-pawn": 0,
       "credit-exchange": 0,
+      "product-sales": 0,
     },
   };
 
