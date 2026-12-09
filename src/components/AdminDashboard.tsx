@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   ArrowRightLeft,
   CheckCircle2,
   Cloud,
@@ -34,6 +35,7 @@ interface AdminDashboardProps {
   initialItems: CreditItem[];
   initialTotalFiltered: number;
   initialStats: CreditStatsResponse;
+  setupError?: string | null;
 }
 
 interface PreviewFile {
@@ -52,6 +54,7 @@ export function AdminDashboard({
   initialItems,
   initialTotalFiltered,
   initialStats,
+  setupError,
 }: AdminDashboardProps) {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -373,6 +376,22 @@ export function AdminDashboard({
       </header>
 
       <main className="mx-auto max-w-6xl px-4 py-5 sm:px-6 sm:py-7 space-y-6">
+        {/* Vercel Storage Setup Warning */}
+        {setupError && (
+          <div className="rounded-3xl border border-amber-300 bg-amber-50 p-5 text-amber-950 shadow-xs">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600 mt-0.5" />
+              <div className="space-y-1.5 text-sm">
+                <p className="font-bold">ยังตั้งค่า Vercel Storage ไม่ครบ</p>
+                <p className="text-amber-900">{setupError}</p>
+                <p className="text-xs text-amber-800 leading-relaxed">
+                  วิธีแก้ไข: ไปที่หน้าโปรเจกต์บน Vercel → แท็บ <strong>Storage</strong> → สร้างและเชื่อมต่อทั้ง <strong>Neon (Postgres)</strong> และ <strong>Blob</strong> จากนั้นไปที่แท็บ <strong>Deployments</strong> แล้วกด <strong>Redeploy</strong> 1 ครั้งครับ
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Status Banner */}
         {banner && (
           <div

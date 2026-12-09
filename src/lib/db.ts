@@ -32,13 +32,26 @@ type SqliteDbLike = {
   };
 };
 
-function getPostgresUrl(): string | null {
-  const url =
+export function getPostgresUrl(): string | null {
+  const direct =
     process.env.DATABASE_URL ||
     process.env.POSTGRES_URL ||
     process.env.POSTGRES_PRISMA_URL ||
-    "";
-  return url.trim() || null;
+    process.env.POSTGRES_URL_NON_POOLING;
+  if (direct && direct.trim()) {
+    return direct.trim();
+  }
+
+  for (const [key, val] of Object.entries(process.env)) {
+    if (
+      val &&
+      (key.endsWith("_DATABASE_URL") || key.endsWith("_POSTGRES_URL")) &&
+      (val.startsWith("postgres://") || val.startsWith("postgresql://"))
+    ) {
+      return val.trim();
+    }
+  }
+  return null;
 }
 
 let pgSql: NeonQueryFunction<false, false> | null = null;
