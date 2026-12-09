@@ -123,7 +123,7 @@ export function StorefrontClient({
       <header className="sticky top-0 z-30 border-b border-rose-100/80 bg-white/90 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3 sm:px-6">
           <Link href="/" className="flex items-center gap-2.5 min-w-0">
-            <BunniiesLogo className="h-10 w-10 shrink-0" />
+            <BunniiesLogo className="h-11 w-11 shrink-0" />
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <h1 className="font-[family-name:var(--font-display)] text-lg sm:text-xl font-bold tracking-tight text-zinc-900 truncate">

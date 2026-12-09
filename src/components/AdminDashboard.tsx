@@ -25,6 +25,7 @@ import {
   type CreditCategoryId,
 } from "@/lib/categories";
 import { formatThaiDateTime } from "@/lib/format";
+import { compressImageForUpload } from "@/lib/image-compress";
 import type { CreditItem, CreditStatsResponse } from "@/types/credit";
 import { BunniiesLogo } from "./BunniiesLogo";
 
@@ -68,6 +69,10 @@ export function AdminDashboard({
   const [uploadNote, setUploadNote] = useState("");
   const [uploadPinned, setUploadPinned] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{
+    current: number;
+    total: number;
+  } | null>(null);
   const [banner, setBanner] = useState<{ type: "success" | "error"; text: string } | null>(
     null
   );
@@ -172,37 +177,53 @@ export function AdminDashboard({
     }
 
     setUploading(true);
+    setUploadProgress({ current: 0, total: selectedFiles.length });
+    let uploadedCount = 0;
+
     try {
-      const formData = new FormData();
-      formData.append("category", uploadCategory);
-      formData.append("title", uploadTitle);
-      formData.append("amount_text", uploadAmount);
-      formData.append("note", uploadNote);
-      formData.append("is_pinned", uploadPinned ? "true" : "false");
+      for (let i = 0; i < selectedFiles.length; i++) {
+        setUploadProgress({ current: i + 1, total: selectedFiles.length });
+        const compressedFile = await compressImageForUpload(selectedFiles[i].file);
 
-      for (const pf of selectedFiles) {
-        formData.append("images", pf.file);
-      }
+        const formData = new FormData();
+        formData.append("category", uploadCategory);
+        formData.append("title", uploadTitle);
+        formData.append("amount_text", uploadAmount);
+        formData.append("note", uploadNote);
+        formData.append("is_pinned", uploadPinned ? "true" : "false");
+        formData.append("images", compressedFile);
 
-      const res = await fetch("/api/credits", {
-        method: "POST",
-        body: formData,
-      });
+        const res = await fetch("/api/credits", {
+          method: "POST",
+          body: formData,
+        });
 
-      const data = (await res.json()) as {
-        ok?: boolean;
-        count?: number;
-        error?: string;
-      };
+        const data = (await res.json()) as {
+          ok?: boolean;
+          count?: number;
+          error?: string;
+        };
 
-      if (res.status === 401) {
-        router.push("/admin/login");
-        return;
-      }
+        if (res.status === 401) {
+          router.push("/admin/login");
+          return;
+        }
 
-      if (!res.ok) {
-        setBanner({ type: "error", text: data.error || "อัปโหลดไม่สำเร็จ" });
-        return;
+        if (!res.ok) {
+          setBanner({
+            type: "error",
+            text:
+              uploadedCount > 0
+                ? `อัปโหลดสำเร็จแล้ว ${uploadedCount} รูป แต่รูปที่ ${i + 1} ไม่สำเร็จ: ${data.error || "เกิดข้อผิดพลาด"}`
+                : data.error || "อัปโหลดไม่สำเร็จ",
+          });
+          if (uploadedCount > 0) {
+            await reloadList(filterCategory, debouncedSearch);
+          }
+          return;
+        }
+
+        uploadedCount += 1;
       }
 
       selectedFiles.forEach((pf) => URL.revokeObjectURL(pf.previewUrl));
@@ -214,7 +235,7 @@ export function AdminDashboard({
 
       setBanner({
         type: "success",
-        text: `บันทึกเครดิตเรียบร้อยแล้ว (${data.count ?? 1} รูป)`,
+        text: `บันทึกเครดิตเรียบร้อยแล้ว (${uploadedCount} รูป)`,
       });
 
       await reloadList(filterCategory, debouncedSearch);
@@ -222,6 +243,7 @@ export function AdminDashboard({
       setBanner({ type: "error", text: "เกิดข้อผิดพลาดระหว่างอัปโหลด กรุณาลองใหม่" });
     } finally {
       setUploading(false);
+      setUploadProgress(null);
     }
   };
 
@@ -248,7 +270,8 @@ export function AdminDashboard({
       formData.append("note", editNote);
       formData.append("is_pinned", editPinned ? "true" : "false");
       if (editReplacementFile) {
-        formData.append("image", editReplacementFile);
+        const compressed = await compressImageForUpload(editReplacementFile);
+        formData.append("image", compressed);
       }
 
       const res = await fetch(`/api/credits/${editingItem.id}`, {
@@ -578,7 +601,9 @@ export function AdminDashboard({
                 <Upload className="h-4 w-4" />
                 <span>
                   {uploading
-                    ? "กำลังอัปโหลด..."
+                    ? uploadProgress
+                      ? `กำลังอัปโหลดรูปที่ ${uploadProgress.current}/${uploadProgress.total}...`
+                      : "กำลังอัปโหลด..."
                     : selectedFiles.length > 0
                     ? `บันทึกรูปภาพ (${selectedFiles.length} รูป)`
                     : "บันทึกรูปภาพเครดิต"}

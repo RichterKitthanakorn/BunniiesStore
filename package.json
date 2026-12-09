@@ -2,6 +2,9 @@
   "name": "bunniies-store",
   "version": "1.0.0",
   "private": true,
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -9,6 +12,8 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@neondatabase/serverless": "^1.2.2",
+    "@vercel/blob": "^2.9.0",
     "lucide-react": "^0.511.0",
     "next": "^15.3.0",
     "react": "^19.1.0",

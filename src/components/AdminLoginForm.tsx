@@ -54,7 +54,7 @@ export function AdminLoginForm() {
 
         <div className="rounded-3xl border border-rose-100 bg-white p-6 sm:p-8 shadow-sm">
           <div className="flex flex-col items-center text-center">
-            <BunniiesLogo className="h-14 w-14" />
+            <BunniiesLogo className="h-20 w-20" />
             <h1 className="mt-4 font-[family-name:var(--font-display)] text-2xl font-bold text-zinc-900">
               เข้าสู่ระบบเจ้าของร้าน
             </h1>

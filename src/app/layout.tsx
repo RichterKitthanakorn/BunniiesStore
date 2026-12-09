@@ -20,6 +20,10 @@ export const metadata: Metadata = {
   title: "Bunniies Store | รวมเครดิต รีวิวการขายจริง 100%",
   description:
     "คลังเครดิตและหลักฐานการให้บริการจริงของร้าน Bunniies Store — แลกเงินธนาคารไปทรูมันนี่วอเลต จำนำไอคราว และแลกสินเชื่อ",
+  icons: {
+    icon: "/bunniies-logo.jpg",
+    apple: "/bunniies-logo.jpg",
+  },
 };
 
 export const viewport: Viewport = {

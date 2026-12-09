@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedOwner } from "@/lib/auth";
 import { isValidCategory } from "@/lib/categories";
 import { deleteCreditById, getCreditById, updateCredit } from "@/lib/db";
-import { deleteUploadedImage, saveUploadedImage } from "@/lib/storage";
+import { deleteUploadedImage, getImageUrl, saveUploadedImage } from "@/lib/storage";
 
 export async function PATCH(
   request: NextRequest,
@@ -17,7 +17,7 @@ export async function PATCH(
   }
 
   const { id } = await context.params;
-  const existing = getCreditById(id);
+  const existing = await getCreditById(id);
   if (!existing) {
     return NextResponse.json({ error: "ไม่พบรายการเครดิตนี้" }, { status: 404 });
   }
@@ -79,14 +79,14 @@ export async function PATCH(
       }
     }
 
-    const updated = updateCredit(id, patch);
+    const updated = await updateCredit(id, patch);
     if (!updated) {
-      if (newFilename) deleteUploadedImage(newFilename);
+      if (newFilename) await deleteUploadedImage(newFilename);
       return NextResponse.json({ error: "ไม่พบรายการเครดิตนี้" }, { status: 404 });
     }
 
     if (newFilename && existing.image_filename !== newFilename) {
-      deleteUploadedImage(existing.image_filename);
+      await deleteUploadedImage(existing.image_filename);
     }
 
     return NextResponse.json({
@@ -94,11 +94,11 @@ export async function PATCH(
       item: {
         ...updated,
         is_pinned: Boolean(updated.is_pinned),
-        image_url: `/api/uploads/${updated.image_filename}`,
+        image_url: getImageUrl(updated.image_filename),
       },
     });
   } catch (error) {
-    if (newFilename) deleteUploadedImage(newFilename);
+    if (newFilename) await deleteUploadedImage(newFilename);
     const message = error instanceof Error ? error.message : "ไม่สามารถแก้ไขรายการได้";
     return NextResponse.json({ error: message }, { status: 400 });
   }
@@ -117,11 +117,11 @@ export async function DELETE(
   }
 
   const { id } = await context.params;
-  const deleted = deleteCreditById(id);
+  const deleted = await deleteCreditById(id);
   if (!deleted) {
     return NextResponse.json({ error: "ไม่พบรายการเครดิตนี้" }, { status: 404 });
   }
 
-  deleteUploadedImage(deleted.image_filename);
+  await deleteUploadedImage(deleted.image_filename);
   return NextResponse.json({ ok: true });
 }

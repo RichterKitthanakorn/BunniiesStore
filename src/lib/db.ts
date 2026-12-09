@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
 import type { CreditCategoryId } from "./categories";
+import { getDataDir, getUploadsDir } from "./storage";
 
 export interface CreditRecord {
   id: string;
@@ -22,26 +23,94 @@ export interface CreditStats {
   byCategory: Record<CreditCategoryId, number>;
 }
 
-export function getDataDir(): string {
-  const configured = process.env.DATA_DIR || "./data";
-  return path.isAbsolute(configured)
-    ? configured
-    : path.resolve(process.cwd(), configured);
+type SqliteDbLike = {
+  exec(sql: string): void;
+  prepare(sql: string): {
+    get(...params: unknown[]): unknown;
+    all(...params: unknown[]): unknown[];
+    run(...params: unknown[]): unknown;
+  };
+};
+
+function getPostgresUrl(): string | null {
+  const url =
+    process.env.DATABASE_URL ||
+    process.env.POSTGRES_URL ||
+    process.env.POSTGRES_PRISMA_URL ||
+    "";
+  return url.trim() || null;
 }
 
-export function getUploadsDir(): string {
-  return path.join(getDataDir(), "uploads");
+let pgSql: NeonQueryFunction<false, false> | null = null;
+let pgSchemaReady: Promise<void> | null = null;
+
+async function getPg(): Promise<NeonQueryFunction<false, false>> {
+  const connStr = getPostgresUrl();
+  if (!connStr) {
+    throw new Error("Missing DATABASE_URL or POSTGRES_URL");
+  }
+
+  if (!pgSql) {
+    pgSql = neon(connStr);
+  }
+
+  if (!pgSchemaReady) {
+    const sql = pgSql;
+    pgSchemaReady = (async () => {
+      await sql.query(`
+        CREATE TABLE IF NOT EXISTS credits (
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL DEFAULT '',
+          category TEXT NOT NULL CHECK(category IN ('bank-to-truemoney', 'icloud-pawn', 'credit-exchange')),
+          amount_text TEXT NOT NULL DEFAULT '',
+          note TEXT NOT NULL DEFAULT '',
+          image_filename TEXT NOT NULL,
+          image_mime TEXT NOT NULL,
+          image_size INTEGER NOT NULL DEFAULT 0,
+          is_pinned INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+      await sql.query(`
+        CREATE INDEX IF NOT EXISTS idx_credits_order
+          ON credits (is_pinned DESC, created_at DESC);
+      `);
+      await sql.query(`
+        CREATE INDEX IF NOT EXISTS idx_credits_category_order
+          ON credits (category, is_pinned DESC, created_at DESC);
+      `);
+    })().catch((err) => {
+      pgSchemaReady = null;
+      throw err;
+    });
+  }
+
+  await pgSchemaReady;
+  return pgSql;
 }
 
-let dbInstance: DatabaseSync | null = null;
+let sqliteInstance: SqliteDbLike | null = null;
 
-export function getDb(): DatabaseSync {
-  if (dbInstance) return dbInstance;
+function getSqliteDb(): SqliteDbLike {
+  if (sqliteInstance) return sqliteInstance;
+
+  if (process.env.VERCEL === "1") {
+    throw new Error(
+      "กรุณาเชื่อมต่อฐานข้อมูล Postgres (DATABASE_URL หรือ POSTGRES_URL) ใน Vercel Storage ก่อนใช้งาน"
+    );
+  }
 
   const dataDir = getDataDir();
   const uploadsDir = getUploadsDir();
   fs.mkdirSync(dataDir, { recursive: true });
   fs.mkdirSync(uploadsDir, { recursive: true });
+
+  // Lazy-load built-in node:sqlite only for local development/self-hosted Node 22+
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { DatabaseSync } = require("node:sqlite") as {
+    DatabaseSync: new (path: string) => SqliteDbLike;
+  };
 
   const dbPath = path.join(dataDir, "bunniies.db");
   const db = new DatabaseSync(dbPath);
@@ -70,26 +139,69 @@ export function getDb(): DatabaseSync {
       ON credits (category, is_pinned DESC, created_at DESC);
   `);
 
-  dbInstance = db;
+  sqliteInstance = db;
   return db;
 }
 
-export function listCredits(options?: {
+export async function listCredits(options?: {
   category?: CreditCategoryId | "all";
   search?: string;
   limit?: number;
   offset?: number;
-}): { items: CreditRecord[]; totalFiltered: number } {
-  const db = getDb();
+}): Promise<{ items: CreditRecord[]; totalFiltered: number }> {
+  const limit = Math.min(Math.max(options?.limit ?? 60, 1), 200);
+  const offset = Math.max(options?.offset ?? 0, 0);
+  const trimmedSearch = options?.search?.trim() || "";
+  const hasCategory = Boolean(options?.category && options.category !== "all");
+
+  if (getPostgresUrl()) {
+    const sql = await getPg();
+    const conditions: string[] = [];
+    const params: Array<string | number> = [];
+
+    if (hasCategory && options?.category) {
+      params.push(options.category);
+      conditions.push(`category = $${params.length}`);
+    }
+
+    if (trimmedSearch) {
+      params.push(`%${trimmedSearch}%`);
+      const pIdx = params.length;
+      conditions.push(`(title ILIKE $${pIdx} OR note ILIKE $${pIdx} OR amount_text ILIKE $${pIdx})`);
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+    const countRows = await sql.query(
+      `SELECT COUNT(*)::int AS count FROM credits ${whereClause}`,
+      params
+    );
+    const totalFiltered = Number((countRows[0] as { count?: number } | undefined)?.count ?? 0);
+
+    const listParams = [...params, limit, offset];
+    const limitIdx = params.length + 1;
+    const offsetIdx = params.length + 2;
+
+    const items = (await sql.query(
+      `SELECT id, title, category, amount_text, note, image_filename, image_mime, image_size, is_pinned, created_at, updated_at
+       FROM credits
+       ${whereClause}
+       ORDER BY is_pinned DESC, created_at DESC
+       LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+      listParams
+    )) as CreditRecord[];
+
+    return { items, totalFiltered };
+  }
+
+  const db = getSqliteDb();
   const conditions: string[] = [];
   const params: Array<string | number> = [];
 
-  if (options?.category && options.category !== "all") {
+  if (hasCategory && options?.category) {
     conditions.push("category = ?");
     params.push(options.category);
   }
 
-  const trimmedSearch = options?.search?.trim();
   if (trimmedSearch) {
     const like = `%${trimmedSearch}%`;
     conditions.push("(title LIKE ? OR note LIKE ? OR amount_text LIKE ?)");
@@ -97,13 +209,9 @@ export function listCredits(options?: {
   }
 
   const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
-
   const countRow = db
     .prepare(`SELECT COUNT(*) AS count FROM credits ${whereClause}`)
     .get(...params) as { count: number };
-
-  const limit = Math.min(Math.max(options?.limit ?? 60, 1), 200);
-  const offset = Math.max(options?.offset ?? 0, 0);
 
   const items = db
     .prepare(
@@ -113,7 +221,7 @@ export function listCredits(options?: {
        ORDER BY is_pinned DESC, created_at DESC
        LIMIT ? OFFSET ?`
     )
-    .all(...params, limit, offset) as unknown as CreditRecord[];
+    .all(...params, limit, offset) as CreditRecord[];
 
   return {
     items,
@@ -121,31 +229,51 @@ export function listCredits(options?: {
   };
 }
 
-export function getCreditStats(): CreditStats {
-  const db = getDb();
-  const rows = db
-    .prepare(`SELECT category, COUNT(*) AS count FROM credits GROUP BY category`)
-    .all() as Array<{ category: CreditCategoryId; count: number }>;
-
+export async function getCreditStats(): Promise<CreditStats> {
   const byCategory: Record<CreditCategoryId, number> = {
     "bank-to-truemoney": 0,
     "icloud-pawn": 0,
     "credit-exchange": 0,
   };
 
+  let rows: Array<{ category: CreditCategoryId; count: number }>;
+
+  if (getPostgresUrl()) {
+    const sql = await getPg();
+    rows = (await sql.query(
+      `SELECT category, COUNT(*)::int AS count FROM credits GROUP BY category`
+    )) as Array<{ category: CreditCategoryId; count: number }>;
+  } else {
+    const db = getSqliteDb();
+    rows = db
+      .prepare(`SELECT category, COUNT(*) AS count FROM credits GROUP BY category`)
+      .all() as Array<{ category: CreditCategoryId; count: number }>;
+  }
+
   let total = 0;
   for (const row of rows) {
     if (row.category in byCategory) {
-      byCategory[row.category] = row.count;
-      total += row.count;
+      const count = Number(row.count);
+      byCategory[row.category] = count;
+      total += count;
     }
   }
 
   return { total, byCategory };
 }
 
-export function getCreditById(id: string): CreditRecord | null {
-  const db = getDb();
+export async function getCreditById(id: string): Promise<CreditRecord | null> {
+  if (getPostgresUrl()) {
+    const sql = await getPg();
+    const rows = (await sql.query(
+      `SELECT id, title, category, amount_text, note, image_filename, image_mime, image_size, is_pinned, created_at, updated_at
+       FROM credits WHERE id = $1`,
+      [id]
+    )) as CreditRecord[];
+    return rows[0] ?? null;
+  }
+
+  const db = getSqliteDb();
   const row = db
     .prepare(
       `SELECT id, title, category, amount_text, note, image_filename, image_mime, image_size, is_pinned, created_at, updated_at
@@ -156,8 +284,31 @@ export function getCreditById(id: string): CreditRecord | null {
   return row ?? null;
 }
 
-export function insertCredit(record: CreditRecord): CreditRecord {
-  const db = getDb();
+export async function insertCredit(record: CreditRecord): Promise<CreditRecord> {
+  if (getPostgresUrl()) {
+    const sql = await getPg();
+    await sql.query(
+      `INSERT INTO credits (
+        id, title, category, amount_text, note, image_filename, image_mime, image_size, is_pinned, created_at, updated_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      [
+        record.id,
+        record.title,
+        record.category,
+        record.amount_text,
+        record.note,
+        record.image_filename,
+        record.image_mime,
+        record.image_size,
+        record.is_pinned,
+        record.created_at,
+        record.updated_at,
+      ]
+    );
+    return record;
+  }
+
+  const db = getSqliteDb();
   db.prepare(
     `INSERT INTO credits (
       id, title, category, amount_text, note, image_filename, image_mime, image_size, is_pinned, created_at, updated_at
@@ -178,7 +329,7 @@ export function insertCredit(record: CreditRecord): CreditRecord {
   return record;
 }
 
-export function updateCredit(
+export async function updateCredit(
   id: string,
   patch: Partial<
     Pick<
@@ -186,8 +337,8 @@ export function updateCredit(
       "title" | "category" | "amount_text" | "note" | "image_filename" | "image_mime" | "image_size" | "is_pinned"
     >
   >
-): CreditRecord | null {
-  const existing = getCreditById(id);
+): Promise<CreditRecord | null> {
+  const existing = await getCreditById(id);
   if (!existing) return null;
 
   const updated: CreditRecord = {
@@ -196,7 +347,29 @@ export function updateCredit(
     updated_at: new Date().toISOString(),
   };
 
-  const db = getDb();
+  if (getPostgresUrl()) {
+    const sql = await getPg();
+    await sql.query(
+      `UPDATE credits
+       SET title = $1, category = $2, amount_text = $3, note = $4, image_filename = $5, image_mime = $6, image_size = $7, is_pinned = $8, updated_at = $9
+       WHERE id = $10`,
+      [
+        updated.title,
+        updated.category,
+        updated.amount_text,
+        updated.note,
+        updated.image_filename,
+        updated.image_mime,
+        updated.image_size,
+        updated.is_pinned,
+        updated.updated_at,
+        id,
+      ]
+    );
+    return updated;
+  }
+
+  const db = getSqliteDb();
   db.prepare(
     `UPDATE credits
      SET title = ?, category = ?, amount_text = ?, note = ?, image_filename = ?, image_mime = ?, image_size = ?, is_pinned = ?, updated_at = ?
@@ -217,11 +390,17 @@ export function updateCredit(
   return updated;
 }
 
-export function deleteCreditById(id: string): CreditRecord | null {
-  const existing = getCreditById(id);
+export async function deleteCreditById(id: string): Promise<CreditRecord | null> {
+  const existing = await getCreditById(id);
   if (!existing) return null;
 
-  const db = getDb();
+  if (getPostgresUrl()) {
+    const sql = await getPg();
+    await sql.query(`DELETE FROM credits WHERE id = $1`, [id]);
+    return existing;
+  }
+
+  const db = getSqliteDb();
   db.prepare(`DELETE FROM credits WHERE id = ?`).run(id);
   return existing;
 }

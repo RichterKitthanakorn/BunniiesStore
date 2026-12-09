@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { getUploadsDir } from "./db";
+import { del, put } from "@vercel/blob";
 
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
 
@@ -53,6 +53,28 @@ export interface SavedImageInfo {
   size: number;
 }
 
+export function getDataDir(): string {
+  const configured = process.env.DATA_DIR || "./data";
+  return path.isAbsolute(configured)
+    ? configured
+    : path.resolve(process.cwd(), configured);
+}
+
+export function getUploadsDir(): string {
+  return path.join(getDataDir(), "uploads");
+}
+
+export function isBlobStorageEnabled(): boolean {
+  return Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+}
+
+export function getImageUrl(filenameOrUrl: string): string {
+  if (filenameOrUrl.startsWith("http://") || filenameOrUrl.startsWith("https://")) {
+    return filenameOrUrl;
+  }
+  return `/api/uploads/${filenameOrUrl}`;
+}
+
 export function detectImageType(buffer: Buffer): { mime: string; ext: string } | null {
   for (const sig of ALLOWED_SIGNATURES) {
     if (sig.check(buffer)) {
@@ -79,22 +101,40 @@ export async function saveUploadedImage(file: File): Promise<SavedImageInfo> {
     throw new Error("รองรับเฉพาะไฟล์รูปภาพ JPG, PNG, WebP หรือ GIF เท่านั้น");
   }
 
+  const uniqueName = `${crypto.randomUUID()}.${detected.ext}`;
+
+  if (isBlobStorageEnabled()) {
+    const blob = await put(`credits/${uniqueName}`, buffer, {
+      access: "public",
+      contentType: detected.mime,
+      addRandomSuffix: false,
+    });
+    return {
+      filename: blob.url,
+      mime: detected.mime,
+      size: buffer.length,
+    };
+  }
+
+  if (process.env.VERCEL === "1") {
+    throw new Error(
+      "กรุณาเชื่อมต่อ Vercel Blob (BLOB_READ_WRITE_TOKEN) ในโปรเจกต์ Vercel ก่อนอัปโหลดรูปภาพ"
+    );
+  }
+
   const uploadsDir = getUploadsDir();
   fs.mkdirSync(uploadsDir, { recursive: true });
-
-  const filename = `${crypto.randomUUID()}.${detected.ext}`;
-  const fullPath = path.join(uploadsDir, filename);
+  const fullPath = path.join(uploadsDir, uniqueName);
   fs.writeFileSync(fullPath, buffer);
 
   return {
-    filename,
+    filename: uniqueName,
     mime: detected.mime,
     size: buffer.length,
   };
 }
 
 export function resolveSafeUploadPath(filename: string): string | null {
-  // Only allow UUID-like safe filenames with allowed image extensions
   if (!/^[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp|gif)$/i.test(filename)) {
     return null;
   }
@@ -106,8 +146,18 @@ export function resolveSafeUploadPath(filename: string): string | null {
   return target;
 }
 
-export function deleteUploadedImage(filename: string): void {
-  const fullPath = resolveSafeUploadPath(filename);
+export async function deleteUploadedImage(filenameOrUrl: string): Promise<void> {
+  if (filenameOrUrl.startsWith("http://") || filenameOrUrl.startsWith("https://")) {
+    if (!isBlobStorageEnabled()) return;
+    try {
+      await del(filenameOrUrl);
+    } catch {
+      // Best-effort cleanup
+    }
+    return;
+  }
+
+  const fullPath = resolveSafeUploadPath(filenameOrUrl);
   if (!fullPath) return;
   try {
     if (fs.existsSync(fullPath)) {

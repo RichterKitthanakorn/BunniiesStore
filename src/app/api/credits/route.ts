@@ -3,42 +3,50 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedOwner } from "@/lib/auth";
 import { isValidCategory, type CreditCategoryId } from "@/lib/categories";
 import { getCreditStats, insertCredit, listCredits, type CreditRecord } from "@/lib/db";
-import { deleteUploadedImage, saveUploadedImage } from "@/lib/storage";
+import { deleteUploadedImage, getImageUrl, saveUploadedImage } from "@/lib/storage";
 
 function serializeCredit(record: CreditRecord) {
   return {
     ...record,
     is_pinned: Boolean(record.is_pinned),
-    image_url: `/api/uploads/${record.image_filename}`,
+    image_url: getImageUrl(record.image_filename),
   };
 }
 
 export async function GET(request: NextRequest) {
-  const { searchParams } = new URL(request.url);
-  const categoryParam = searchParams.get("category") || "all";
-  const search = searchParams.get("search") || "";
-  const limitParam = Number(searchParams.get("limit") || "60");
-  const offsetParam = Number(searchParams.get("offset") || "0");
+  try {
+    const { searchParams } = new URL(request.url);
+    const categoryParam = searchParams.get("category") || "all";
+    const search = searchParams.get("search") || "";
+    const limitParam = Number(searchParams.get("limit") || "60");
+    const offsetParam = Number(searchParams.get("offset") || "0");
 
-  let category: CreditCategoryId | "all" = "all";
-  if (categoryParam !== "all") {
-    if (!isValidCategory(categoryParam)) {
-      return NextResponse.json({ error: "หมวดหมู่ไม่ถูกต้อง" }, { status: 400 });
+    let category: CreditCategoryId | "all" = "all";
+    if (categoryParam !== "all") {
+      if (!isValidCategory(categoryParam)) {
+        return NextResponse.json({ error: "หมวดหมู่ไม่ถูกต้อง" }, { status: 400 });
+      }
+      category = categoryParam;
     }
-    category = categoryParam;
+
+    const limit = Number.isFinite(limitParam) ? limitParam : 60;
+    const offset = Number.isFinite(offsetParam) ? offsetParam : 0;
+
+    const [{ items, totalFiltered }, stats] = await Promise.all([
+      listCredits({ category, search, limit, offset }),
+      getCreditStats(),
+    ]);
+
+    return NextResponse.json({
+      items: items.map(serializeCredit),
+      totalFiltered,
+      stats,
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "ไม่สามารถดึงข้อมูลเครดิตได้";
+    return NextResponse.json({ error: message }, { status: 500 });
   }
-
-  const limit = Number.isFinite(limitParam) ? limitParam : 60;
-  const offset = Number.isFinite(offsetParam) ? offsetParam : 0;
-
-  const { items, totalFiltered } = listCredits({ category, search, limit, offset });
-  const stats = getCreditStats();
-
-  return NextResponse.json({
-    items: items.map(serializeCredit),
-    totalFiltered,
-    stats,
-  });
 }
 
 export async function POST(request: NextRequest) {
@@ -119,7 +127,7 @@ export async function POST(request: NextRequest) {
         created_at: timestamp,
         updated_at: timestamp,
       };
-      insertCredit(record);
+      await insertCredit(record);
       createdRecords.push(record);
     }
 
@@ -133,7 +141,7 @@ export async function POST(request: NextRequest) {
     );
   } catch (error) {
     for (const fname of savedFilenames) {
-      deleteUploadedImage(fname);
+      await deleteUploadedImage(fname);
     }
     const message = error instanceof Error ? error.message : "เกิดข้อผิดพลาดในการอัปโหลดรูปภาพ";
     return NextResponse.json({ error: message }, { status: 400 });
