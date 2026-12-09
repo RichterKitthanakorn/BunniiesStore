@@ -64,8 +64,22 @@ export function getUploadsDir(): string {
   return path.join(getDataDir(), "uploads");
 }
 
+export function getBlobToken(): string | null {
+  const direct = process.env.BLOB_READ_WRITE_TOKEN;
+  if (direct && direct.trim()) {
+    return direct.trim();
+  }
+
+  for (const [key, val] of Object.entries(process.env)) {
+    if (val && key.endsWith("_READ_WRITE_TOKEN") && val.trim()) {
+      return val.trim();
+    }
+  }
+  return null;
+}
+
 export function isBlobStorageEnabled(): boolean {
-  return Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+  return Boolean(getBlobToken());
 }
 
 export function getImageUrl(filenameOrUrl: string): string {
@@ -103,11 +117,13 @@ export async function saveUploadedImage(file: File): Promise<SavedImageInfo> {
 
   const uniqueName = `${crypto.randomUUID()}.${detected.ext}`;
 
-  if (isBlobStorageEnabled()) {
+  const blobToken = getBlobToken();
+  if (blobToken) {
     const blob = await put(`credits/${uniqueName}`, buffer, {
       access: "public",
       contentType: detected.mime,
       addRandomSuffix: false,
+      token: blobToken,
     });
     return {
       filename: blob.url,
@@ -148,9 +164,10 @@ export function resolveSafeUploadPath(filename: string): string | null {
 
 export async function deleteUploadedImage(filenameOrUrl: string): Promise<void> {
   if (filenameOrUrl.startsWith("http://") || filenameOrUrl.startsWith("https://")) {
-    if (!isBlobStorageEnabled()) return;
+    const blobToken = getBlobToken();
+    if (!blobToken) return;
     try {
-      await del(filenameOrUrl);
+      await del(filenameOrUrl, { token: blobToken });
     } catch {
       // Best-effort cleanup
     }
