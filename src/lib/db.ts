@@ -3,6 +3,38 @@ import path from "node:path";
 import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
 import type { CreditCategoryId } from "./categories";
 import { getDataDir, getUploadsDir } from "./storage";
+import type { ProductStatus } from "@/types/product";
+
+export const MAX_PRODUCT_IMAGES = 10;
+
+export interface ProductRecord {
+  id: string;
+  name: string;
+  price: number;
+  description: string;
+  images_json: string;
+  status: ProductStatus;
+  contact_info: string;
+  is_pinned: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProductStats {
+  total: number;
+  available: number;
+  soldOut: number;
+}
+
+export function parseProductImages(imagesJson: string): string[] {
+  try {
+    const parsed = JSON.parse(imagesJson);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((x): x is string => typeof x === "string" && x.length > 0).slice(0, MAX_PRODUCT_IMAGES);
+  } catch {
+    return [];
+  }
+}
 
 export interface CreditRecord {
   id: string;
@@ -121,6 +153,24 @@ async function getPg(): Promise<NeonQueryFunction<false, false>> {
         CREATE INDEX IF NOT EXISTS idx_credits_category_order
           ON credits (category, is_pinned DESC, created_at DESC);
       `);
+      await sql.query(`
+        CREATE TABLE IF NOT EXISTS products (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          price DOUBLE PRECISION NOT NULL DEFAULT 0,
+          description TEXT NOT NULL DEFAULT '',
+          images_json TEXT NOT NULL DEFAULT '[]',
+          status TEXT NOT NULL DEFAULT 'available' CHECK(status IN ('available', 'sold_out')),
+          contact_info TEXT NOT NULL DEFAULT '',
+          is_pinned INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+      await sql.query(`
+        CREATE INDEX IF NOT EXISTS idx_products_order
+          ON products (is_pinned DESC, created_at DESC);
+      `);
     })().catch((err) => {
       pgSchemaReady = null;
       throw err;
@@ -178,6 +228,22 @@ function getSqliteDb(): SqliteDbLike {
 
     CREATE INDEX IF NOT EXISTS idx_credits_category_order
       ON credits (category, is_pinned DESC, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS products (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      price REAL NOT NULL DEFAULT 0,
+      description TEXT NOT NULL DEFAULT '',
+      images_json TEXT NOT NULL DEFAULT '[]',
+      status TEXT NOT NULL DEFAULT 'available' CHECK(status IN ('available', 'sold_out')),
+      contact_info TEXT NOT NULL DEFAULT '',
+      is_pinned INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_products_order
+      ON products (is_pinned DESC, created_at DESC);
   `);
 
   const schemaRow = db
@@ -492,5 +558,277 @@ export async function deleteCreditById(id: string): Promise<CreditRecord | null>
 
   const db = getSqliteDb();
   db.prepare(`DELETE FROM credits WHERE id = ?`).run(id);
+  return existing;
+}
+
+export async function listProducts(options?: {
+  status?: ProductStatus | "all";
+  search?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<{ items: ProductRecord[]; totalFiltered: number }> {
+  const limit = Math.min(Math.max(options?.limit ?? 60, 1), 200);
+  const offset = Math.max(options?.offset ?? 0, 0);
+  const trimmedSearch = options?.search?.trim() || "";
+  const hasStatus = Boolean(options?.status && options.status !== "all");
+
+  if (getPostgresUrl()) {
+    const sql = await getPg();
+    const conditions: string[] = [];
+    const params: Array<string | number> = [];
+
+    if (hasStatus && options?.status) {
+      params.push(options.status);
+      conditions.push(`status = $${params.length}`);
+    }
+
+    if (trimmedSearch) {
+      params.push(`%${trimmedSearch}%`);
+      const pIdx = params.length;
+      conditions.push(`(name ILIKE $${pIdx} OR description ILIKE $${pIdx})`);
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+    const countRows = await sql.query(
+      `SELECT COUNT(*)::int AS count FROM products ${whereClause}`,
+      params
+    );
+    const totalFiltered = Number((countRows[0] as { count?: number } | undefined)?.count ?? 0);
+
+    const listParams = [...params, limit, offset];
+    const limitIdx = params.length + 1;
+    const offsetIdx = params.length + 2;
+
+    const items = (await sql.query(
+      `SELECT id, name, price, description, images_json, status, contact_info, is_pinned, created_at, updated_at
+       FROM products
+       ${whereClause}
+       ORDER BY is_pinned DESC, created_at DESC
+       LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+      listParams
+    )) as ProductRecord[];
+
+    return { items, totalFiltered };
+  }
+
+  const db = getSqliteDb();
+  const conditions: string[] = [];
+  const params: Array<string | number> = [];
+
+  if (hasStatus && options?.status) {
+    conditions.push("status = ?");
+    params.push(options.status);
+  }
+
+  if (trimmedSearch) {
+    const like = `%${trimmedSearch}%`;
+    conditions.push("(name LIKE ? OR description LIKE ?)");
+    params.push(like, like);
+  }
+
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+  const countRow = db
+    .prepare(`SELECT COUNT(*) AS count FROM products ${whereClause}`)
+    .get(...params) as { count: number };
+
+  const items = db
+    .prepare(
+      `SELECT id, name, price, description, images_json, status, contact_info, is_pinned, created_at, updated_at
+       FROM products
+       ${whereClause}
+       ORDER BY is_pinned DESC, created_at DESC
+       LIMIT ? OFFSET ?`
+    )
+    .all(...params, limit, offset) as ProductRecord[];
+
+  return {
+    items,
+    totalFiltered: countRow?.count ?? 0,
+  };
+}
+
+export async function getProductStats(): Promise<ProductStats> {
+  let rows: Array<{ status: ProductStatus; count: number }>;
+
+  if (getPostgresUrl()) {
+    const sql = await getPg();
+    rows = (await sql.query(
+      `SELECT status, COUNT(*)::int AS count FROM products GROUP BY status`
+    )) as Array<{ status: ProductStatus; count: number }>;
+  } else {
+    const db = getSqliteDb();
+    rows = db
+      .prepare(`SELECT status, COUNT(*) AS count FROM products GROUP BY status`)
+      .all() as Array<{ status: ProductStatus; count: number }>;
+  }
+
+  let available = 0;
+  let soldOut = 0;
+  for (const row of rows) {
+    if (row.status === "available") available = Number(row.count);
+    if (row.status === "sold_out") soldOut = Number(row.count);
+  }
+
+  return {
+    total: available + soldOut,
+    available,
+    soldOut,
+  };
+}
+
+export async function getProductsVersion(): Promise<string> {
+  if (getPostgresUrl()) {
+    const sql = await getPg();
+    const rows = (await sql.query(
+      `SELECT COUNT(*)::int AS total, COALESCE(MAX(updated_at), '') AS latest FROM products`
+    )) as Array<{ total?: number; latest?: string }>;
+    const row = rows[0];
+    return `${Number(row?.total ?? 0)}:${row?.latest ?? ""}`;
+  }
+
+  const db = getSqliteDb();
+  const row = db
+    .prepare(`SELECT COUNT(*) AS total, COALESCE(MAX(updated_at), '') AS latest FROM products`)
+    .get() as { total?: number; latest?: string } | undefined;
+
+  return `${Number(row?.total ?? 0)}:${row?.latest ?? ""}`;
+}
+
+export async function getProductById(id: string): Promise<ProductRecord | null> {
+  if (getPostgresUrl()) {
+    const sql = await getPg();
+    const rows = (await sql.query(
+      `SELECT id, name, price, description, images_json, status, contact_info, is_pinned, created_at, updated_at
+       FROM products WHERE id = $1`,
+      [id]
+    )) as ProductRecord[];
+    return rows[0] ?? null;
+  }
+
+  const db = getSqliteDb();
+  const row = db
+    .prepare(
+      `SELECT id, name, price, description, images_json, status, contact_info, is_pinned, created_at, updated_at
+       FROM products WHERE id = ?`
+    )
+    .get(id) as ProductRecord | undefined;
+
+  return row ?? null;
+}
+
+export async function insertProduct(record: ProductRecord): Promise<ProductRecord> {
+  if (getPostgresUrl()) {
+    const sql = await getPg();
+    await sql.query(
+      `INSERT INTO products (
+        id, name, price, description, images_json, status, contact_info, is_pinned, created_at, updated_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+      [
+        record.id,
+        record.name,
+        record.price,
+        record.description,
+        record.images_json,
+        record.status,
+        record.contact_info,
+        record.is_pinned,
+        record.created_at,
+        record.updated_at,
+      ]
+    );
+    return record;
+  }
+
+  const db = getSqliteDb();
+  db.prepare(
+    `INSERT INTO products (
+      id, name, price, description, images_json, status, contact_info, is_pinned, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    record.id,
+    record.name,
+    record.price,
+    record.description,
+    record.images_json,
+    record.status,
+    record.contact_info,
+    record.is_pinned,
+    record.created_at,
+    record.updated_at
+  );
+  return record;
+}
+
+export async function updateProduct(
+  id: string,
+  patch: Partial<
+    Pick<
+      ProductRecord,
+      "name" | "price" | "description" | "images_json" | "status" | "contact_info" | "is_pinned"
+    >
+  >
+): Promise<ProductRecord | null> {
+  const existing = await getProductById(id);
+  if (!existing) return null;
+
+  const updated: ProductRecord = {
+    ...existing,
+    ...patch,
+    updated_at: new Date().toISOString(),
+  };
+
+  if (getPostgresUrl()) {
+    const sql = await getPg();
+    await sql.query(
+      `UPDATE products
+       SET name = $1, price = $2, description = $3, images_json = $4, status = $5, contact_info = $6, is_pinned = $7, updated_at = $8
+       WHERE id = $9`,
+      [
+        updated.name,
+        updated.price,
+        updated.description,
+        updated.images_json,
+        updated.status,
+        updated.contact_info,
+        updated.is_pinned,
+        updated.updated_at,
+        id,
+      ]
+    );
+    return updated;
+  }
+
+  const db = getSqliteDb();
+  db.prepare(
+    `UPDATE products
+     SET name = ?, price = ?, description = ?, images_json = ?, status = ?, contact_info = ?, is_pinned = ?, updated_at = ?
+     WHERE id = ?`
+  ).run(
+    updated.name,
+    updated.price,
+    updated.description,
+    updated.images_json,
+    updated.status,
+    updated.contact_info,
+    updated.is_pinned,
+    updated.updated_at,
+    id
+  );
+
+  return updated;
+}
+
+export async function deleteProductById(id: string): Promise<ProductRecord | null> {
+  const existing = await getProductById(id);
+  if (!existing) return null;
+
+  if (getPostgresUrl()) {
+    const sql = await getPg();
+    await sql.query(`DELETE FROM products WHERE id = $1`, [id]);
+    return existing;
+  }
+
+  const db = getSqliteDb();
+  db.prepare(`DELETE FROM products WHERE id = ?`).run(id);
   return existing;
 }

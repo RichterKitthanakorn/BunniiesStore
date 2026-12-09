@@ -26,12 +26,14 @@ import { formatThaiDate } from "@/lib/format";
 import type { CreditItem, CreditStatsResponse } from "@/types/credit";
 import { BunniiesLogo } from "./BunniiesLogo";
 import { CreditLightbox } from "./CreditLightbox";
+import { StoreNavTabs } from "./StoreNavTabs";
 
 interface StorefrontClientProps {
   initialItems: CreditItem[];
   initialTotalFiltered: number;
   initialStats: CreditStatsResponse;
   initialVersion: string;
+  productsCount: number;
   isOwnerAuthenticated: boolean;
 }
 
@@ -47,6 +49,7 @@ export function StorefrontClient({
   initialTotalFiltered,
   initialStats,
   initialVersion,
+  productsCount,
   isOwnerAuthenticated,
 }: StorefrontClientProps) {
   const [items, setItems] = useState<CreditItem[]>(initialItems);
@@ -330,19 +333,15 @@ export function StorefrontClient({
 
       {/* Main Content */}
       <main className="flex-1 mx-auto w-full max-w-6xl px-4 py-5 sm:px-6 sm:py-8">
+        <StoreNavTabs active="credits" productsCount={productsCount} />
+
         {/* Hero / Trust Summary Card */}
         <section className="relative overflow-hidden rounded-3xl border border-rose-100 bg-gradient-to-br from-rose-50 via-white to-pink-50/60 p-5 sm:p-7 shadow-sm">
           <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
             <div className="max-w-xl">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-xs font-semibold text-rose-600 border border-rose-100 shadow-2xs">
-                  <ShieldCheck className="h-4 w-4" />
-                  <span>อัปเดตหลักฐานโดยเจ้าของร้านโดยตรง 100%</span>
-                </div>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-700 border border-emerald-200">
-                  <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                  อัปเดตอัตโนมัติ
-                </span>
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-xs font-semibold text-rose-600 border border-rose-100 shadow-2xs">
+                <ShieldCheck className="h-4 w-4" />
+                <span>อัปเดตหลักฐานโดยเจ้าของร้านโดยตรง 100%</span>
               </div>
               <h2 className="mt-3 font-[family-name:var(--font-display)] text-2xl sm:text-3xl font-bold text-zinc-900 leading-snug">
                 เครดิตรวมบริการร้าน Bunniies Store

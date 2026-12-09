@@ -1,3 +1,10 @@
+export function formatPriceThb(price: number): string {
+  if (!Number.isFinite(price)) return "฿0";
+  return `฿${new Intl.NumberFormat("th-TH", {
+    maximumFractionDigits: 2,
+  }).format(price)}`;
+}
+
 export function formatThaiDateTime(isoString: string): string {
   try {
     const date = new Date(isoString);

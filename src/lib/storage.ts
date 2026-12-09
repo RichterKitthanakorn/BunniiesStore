@@ -89,6 +89,20 @@ export function getImageUrl(filenameOrUrl: string): string {
   return `/api/uploads/${filenameOrUrl}`;
 }
 
+export function isValidStoredImageRef(ref: string): boolean {
+  if (!ref || typeof ref !== "string") return false;
+  if (ref.startsWith("https://")) {
+    try {
+      const parsed = new URL(ref);
+      return parsed.hostname.endsWith(".blob.vercel-storage.com");
+    } catch {
+      return false;
+    }
+  }
+  const safePath = resolveSafeUploadPath(ref);
+  return Boolean(safePath && fs.existsSync(safePath));
+}
+
 export function detectImageType(buffer: Buffer): { mime: string; ext: string } | null {
   for (const sig of ALLOWED_SIGNATURES) {
     if (sig.check(buffer)) {

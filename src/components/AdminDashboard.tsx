@@ -16,6 +16,7 @@ import {
   Pin,
   PinOff,
   Search,
+  ShieldCheck,
   ShoppingBag,
   Trash2,
   Upload,
@@ -29,13 +30,19 @@ import {
 import { formatThaiDateTime } from "@/lib/format";
 import { compressImageForUpload } from "@/lib/image-compress";
 import type { CreditItem, CreditStatsResponse } from "@/types/credit";
+import type { ProductItem, ProductStatsResponse } from "@/types/product";
+import { AdminProductManager } from "./AdminProductManager";
 import { BunniiesLogo } from "./BunniiesLogo";
 
 interface AdminDashboardProps {
   ownerUsername: string;
+  initialTab?: "credits" | "products";
   initialItems: CreditItem[];
   initialTotalFiltered: number;
   initialStats: CreditStatsResponse;
+  initialProducts: ProductItem[];
+  initialProductsTotalFiltered: number;
+  initialProductStats: ProductStatsResponse;
   setupError?: string | null;
 }
 
@@ -53,14 +60,19 @@ const CATEGORY_ICON: Record<CreditCategoryId, React.ReactNode> = {
 
 export function AdminDashboard({
   ownerUsername,
+  initialTab = "credits",
   initialItems,
   initialTotalFiltered,
   initialStats,
+  initialProducts,
+  initialProductsTotalFiltered,
+  initialProductStats,
   setupError,
 }: AdminDashboardProps) {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const [activeTab, setActiveTab] = useState<"credits" | "products">(initialTab);
   const [items, setItems] = useState<CreditItem[]>(initialItems);
   const [totalFiltered, setTotalFiltered] = useState<number>(initialTotalFiltered);
   const [stats, setStats] = useState<CreditStatsResponse>(initialStats);
@@ -374,7 +386,7 @@ export function AdminDashboard({
 
           <div className="flex items-center gap-2 shrink-0">
             <Link
-              href="/"
+              href={activeTab === "products" ? "/shop" : "/"}
               className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-white px-3 py-2 text-xs font-medium text-zinc-700 hover:bg-rose-50 transition"
             >
               <ExternalLink className="h-3.5 w-3.5" />
@@ -410,7 +422,43 @@ export function AdminDashboard({
           </div>
         )}
 
-        {/* Status Banner */}
+        {/* Admin Section Tabs */}
+        <div className="grid grid-cols-2 gap-2 rounded-2xl border border-rose-100 bg-white p-1.5 shadow-2xs sm:inline-grid sm:w-auto">
+          <button
+            type="button"
+            onClick={() => setActiveTab("credits")}
+            className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-semibold transition ${
+              activeTab === "credits"
+                ? "bg-rose-600 text-white shadow-xs"
+                : "text-zinc-600 hover:bg-rose-50 hover:text-rose-700"
+            }`}
+          >
+            <ShieldCheck className="h-4 w-4 shrink-0" />
+            <span>จัดการเครดิต ({stats.total})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("products")}
+            className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-semibold transition ${
+              activeTab === "products"
+                ? "bg-rose-600 text-white shadow-xs"
+                : "text-zinc-600 hover:bg-rose-50 hover:text-rose-700"
+            }`}
+          >
+            <ShoppingBag className="h-4 w-4 shrink-0" />
+            <span>สินค้าวางขาย ({initialProductStats.total})</span>
+          </button>
+        </div>
+
+        {activeTab === "products" ? (
+          <AdminProductManager
+            initialItems={initialProducts}
+            initialTotalFiltered={initialProductsTotalFiltered}
+            initialStats={initialProductStats}
+          />
+        ) : (
+          <>
+            {/* Status Banner */}
         {banner && (
           <div
             className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm ${
@@ -816,6 +864,8 @@ export function AdminDashboard({
             )}
           </div>
         </section>
+          </>
+        )}
       </main>
 
       {/* Edit Modal */}
