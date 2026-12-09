@@ -2,7 +2,13 @@ import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedOwner } from "@/lib/auth";
 import { isValidCategory, type CreditCategoryId } from "@/lib/categories";
-import { getCreditStats, insertCredit, listCredits, type CreditRecord } from "@/lib/db";
+import {
+  getCreditStats,
+  getCreditsVersion,
+  insertCredit,
+  listCredits,
+  type CreditRecord,
+} from "@/lib/db";
 import { deleteUploadedImage, getImageUrl, saveUploadedImage } from "@/lib/storage";
 
 function serializeCredit(record: CreditRecord) {
@@ -32,15 +38,17 @@ export async function GET(request: NextRequest) {
     const limit = Number.isFinite(limitParam) ? limitParam : 60;
     const offset = Number.isFinite(offsetParam) ? offsetParam : 0;
 
-    const [{ items, totalFiltered }, stats] = await Promise.all([
+    const [{ items, totalFiltered }, stats, version] = await Promise.all([
       listCredits({ category, search, limit, offset }),
       getCreditStats(),
+      getCreditsVersion(),
     ]);
 
     return NextResponse.json({
       items: items.map(serializeCredit),
       totalFiltered,
       stats,
+      version,
     });
   } catch (error) {
     const message =

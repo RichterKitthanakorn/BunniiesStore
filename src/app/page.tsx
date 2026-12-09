@@ -1,6 +1,6 @@
 import React from "react";
 import { getAuthenticatedOwner } from "@/lib/auth";
-import { getCreditStats, listCredits } from "@/lib/db";
+import { getCreditStats, getCreditsVersion, listCredits } from "@/lib/db";
 import { getImageUrl } from "@/lib/storage";
 import { StorefrontClient } from "@/components/StorefrontClient";
 
@@ -11,6 +11,7 @@ export default async function HomePage() {
 
   let items: Awaited<ReturnType<typeof listCredits>>["items"] = [];
   let totalFiltered = 0;
+  let initialVersion = "0:";
   let stats: Awaited<ReturnType<typeof getCreditStats>> = {
     total: 0,
     byCategory: {
@@ -22,13 +23,15 @@ export default async function HomePage() {
   };
 
   try {
-    const [listResult, statsResult] = await Promise.all([
+    const [listResult, statsResult, versionResult] = await Promise.all([
       listCredits({ category: "all", limit: 30, offset: 0 }),
       getCreditStats(),
+      getCreditsVersion(),
     ]);
     items = listResult.items;
     totalFiltered = listResult.totalFiltered;
     stats = statsResult;
+    initialVersion = versionResult;
   } catch (error) {
     console.error("Failed to load credits on HomePage:", error);
   }
@@ -44,6 +47,7 @@ export default async function HomePage() {
       initialItems={serializedItems}
       initialTotalFiltered={totalFiltered}
       initialStats={stats}
+      initialVersion={initialVersion}
       isOwnerAuthenticated={Boolean(owner)}
     />
   );

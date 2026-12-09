@@ -300,6 +300,24 @@ export async function listCredits(options?: {
   };
 }
 
+export async function getCreditsVersion(): Promise<string> {
+  if (getPostgresUrl()) {
+    const sql = await getPg();
+    const rows = (await sql.query(
+      `SELECT COUNT(*)::int AS total, COALESCE(MAX(updated_at), '') AS latest FROM credits`
+    )) as Array<{ total?: number; latest?: string }>;
+    const row = rows[0];
+    return `${Number(row?.total ?? 0)}:${row?.latest ?? ""}`;
+  }
+
+  const db = getSqliteDb();
+  const row = db
+    .prepare(`SELECT COUNT(*) AS total, COALESCE(MAX(updated_at), '') AS latest FROM credits`)
+    .get() as { total?: number; latest?: string } | undefined;
+
+  return `${Number(row?.total ?? 0)}:${row?.latest ?? ""}`;
+}
+
 export async function getCreditStats(): Promise<CreditStats> {
   const byCategory: Record<CreditCategoryId, number> = {
     "bank-to-truemoney": 0,

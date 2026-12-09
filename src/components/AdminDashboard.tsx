@@ -114,6 +114,18 @@ export function AdminDashboard({
     };
   }, [selectedFiles]);
 
+  const notifyStorefrontSync = useCallback(() => {
+    if (typeof BroadcastChannel !== "undefined") {
+      try {
+        const bc = new BroadcastChannel("bunniies-credits-sync");
+        bc.postMessage({ type: "updated" });
+        bc.close();
+      } catch {
+        // Ignore if BroadcastChannel is blocked
+      }
+    }
+  }, []);
+
   const reloadList = useCallback(
     async (category = filterCategory, search = debouncedSearch) => {
       setLoadingList(true);
@@ -244,6 +256,7 @@ export function AdminDashboard({
       });
 
       await reloadList(filterCategory, debouncedSearch);
+      notifyStorefrontSync();
     } catch {
       setBanner({ type: "error", text: "เกิดข้อผิดพลาดระหว่างอัปโหลด กรุณาลองใหม่" });
     } finally {
@@ -298,6 +311,7 @@ export function AdminDashboard({
       setEditingItem(null);
       setBanner({ type: "success", text: "แก้ไขข้อมูลเครดิตเรียบร้อยแล้ว" });
       await reloadList(filterCategory, debouncedSearch);
+      notifyStorefrontSync();
     } finally {
       setSavingEdit(false);
     }
@@ -315,6 +329,7 @@ export function AdminDashboard({
     }
     if (res.ok) {
       await reloadList(filterCategory, debouncedSearch);
+      notifyStorefrontSync();
     }
   };
 
@@ -328,6 +343,7 @@ export function AdminDashboard({
       setDeletingId(null);
       setBanner({ type: "success", text: "ลบรายการเครดิตเรียบร้อยแล้ว" });
       await reloadList(filterCategory, debouncedSearch);
+      notifyStorefrontSync();
     } else {
       setBanner({ type: "error", text: "ไม่สามารถลบรายการได้" });
     }

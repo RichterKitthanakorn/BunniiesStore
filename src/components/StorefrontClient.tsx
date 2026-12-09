@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRightLeft,
@@ -31,6 +31,7 @@ interface StorefrontClientProps {
   initialItems: CreditItem[];
   initialTotalFiltered: number;
   initialStats: CreditStatsResponse;
+  initialVersion: string;
   isOwnerAuthenticated: boolean;
 }
 
@@ -45,6 +46,7 @@ export function StorefrontClient({
   initialItems,
   initialTotalFiltered,
   initialStats,
+  initialVersion,
   isOwnerAuthenticated,
 }: StorefrontClientProps) {
   const [items, setItems] = useState<CreditItem[]>(initialItems);
@@ -58,6 +60,35 @@ export function StorefrontClient({
   const [mobileColumns, setMobileColumns] = useState<2 | 1>(2);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [hasInteracted, setHasInteracted] = useState(false);
+  const [liveToast, setLiveToast] = useState(false);
+
+  const lastKnownVersionRef = useRef<string>(initialVersion);
+  const lastCheckAtRef = useRef<number>(Date.now());
+  const lastActivityAtRef = useRef<number>(Date.now());
+  const pendingSyncRef = useRef<boolean>(false);
+  const checkingRef = useRef<boolean>(false);
+  const lightboxOpenRef = useRef<boolean>(false);
+  const activeQueryRef = useRef<{
+    category: CreditCategoryId | "all";
+    search: string;
+    loadedCount: number;
+  }>({
+    category: "all",
+    search: "",
+    loadedCount: initialItems.length,
+  });
+
+  useEffect(() => {
+    lightboxOpenRef.current = lightboxIndex !== null;
+  }, [lightboxIndex]);
+
+  useEffect(() => {
+    activeQueryRef.current = {
+      category: activeCategory,
+      search: debouncedSearch,
+      loadedCount: Math.max(30, items.length),
+    };
+  }, [activeCategory, debouncedSearch, items.length]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -67,18 +98,27 @@ export function StorefrontClient({
   }, [searchInput]);
 
   const fetchCredits = useCallback(
-    async (category: CreditCategoryId | "all", search: string, offset = 0, append = false) => {
-      if (append) {
-        setLoadingMore(true);
-      } else {
-        setLoading(true);
+    async (
+      category: CreditCategoryId | "all",
+      search: string,
+      offset = 0,
+      append = false,
+      options?: { silent?: boolean; limit?: number }
+    ) => {
+      const silent = options?.silent ?? false;
+      if (!silent) {
+        if (append) {
+          setLoadingMore(true);
+        } else {
+          setLoading(true);
+        }
       }
 
       try {
         const params = new URLSearchParams({
           category,
           search,
-          limit: "30",
+          limit: String(options?.limit ?? 30),
           offset: String(offset),
         });
         const res = await fetch(`/api/credits?${params.toString()}`, {
@@ -89,18 +129,153 @@ export function StorefrontClient({
           items: CreditItem[];
           totalFiltered: number;
           stats: CreditStatsResponse;
+          version?: string;
         };
 
         setItems((prev) => (append ? [...prev, ...data.items] : data.items));
         setTotalFiltered(data.totalFiltered);
         setStats(data.stats);
+        if (data.version) {
+          lastKnownVersionRef.current = data.version;
+        }
       } finally {
-        setLoading(false);
-        setLoadingMore(false);
+        if (!silent) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
       }
     },
     []
   );
+
+  const checkForUpdates = useCallback(
+    async (forceFetch = false) => {
+      if (checkingRef.current) return;
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+        return;
+      }
+
+      checkingRef.current = true;
+      lastCheckAtRef.current = Date.now();
+
+      try {
+        let shouldRefresh = forceFetch;
+        if (!shouldRefresh) {
+          const res = await fetch("/api/credits/version", { cache: "no-store" });
+          if (!res.ok) return;
+          const data = (await res.json()) as { version?: string };
+          if (data.version && data.version !== lastKnownVersionRef.current) {
+            lastKnownVersionRef.current = data.version;
+            shouldRefresh = true;
+          }
+        }
+
+        if (!shouldRefresh) return;
+
+        if (lightboxOpenRef.current) {
+          pendingSyncRef.current = true;
+          return;
+        }
+
+        const q = activeQueryRef.current;
+        await fetchCredits(q.category, q.search, 0, false, {
+          silent: true,
+          limit: Math.min(q.loadedCount, 200),
+        });
+        setLiveToast(true);
+      } catch {
+        // Ignore transient network errors during background sync
+      } finally {
+        checkingRef.current = false;
+      }
+    },
+    [fetchCredits]
+  );
+
+  useEffect(() => {
+    if (!liveToast) return;
+    const t = setTimeout(() => setLiveToast(false), 3500);
+    return () => clearTimeout(t);
+  }, [liveToast]);
+
+  // Apply queued update right after closing lightbox
+  useEffect(() => {
+    if (lightboxIndex === null && pendingSyncRef.current) {
+      pendingSyncRef.current = false;
+      void checkForUpdates(true);
+    }
+  }, [lightboxIndex, checkForUpdates]);
+
+  // Lightweight adaptive real-time sync: pauses in background, slows down when idle
+  useEffect(() => {
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    let disposed = false;
+
+    const markActive = () => {
+      const wasLongIdle = Date.now() - lastActivityAtRef.current > 15 * 60 * 1000;
+      lastActivityAtRef.current = Date.now();
+      if (wasLongIdle) {
+        scheduleNext(1000);
+      }
+    };
+
+    const scheduleNext = (overrideMs?: number) => {
+      if (disposed) return;
+      if (timerId) clearTimeout(timerId);
+      if (document.visibilityState !== "visible") return;
+
+      const idleMs = Date.now() - lastActivityAtRef.current;
+      if (idleMs > 15 * 60 * 1000) {
+        return; // Pause after 15m of complete inactivity until user interacts/returns
+      }
+
+      const nextDelay = overrideMs ?? (idleMs > 3 * 60 * 1000 ? 25000 : 12000);
+      timerId = setTimeout(async () => {
+        await checkForUpdates(false);
+        scheduleNext();
+      }, nextDelay);
+    };
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        lastActivityAtRef.current = Date.now();
+        if (Date.now() - lastCheckAtRef.current >= 4000) {
+          void checkForUpdates(false);
+        }
+        scheduleNext();
+      } else if (timerId) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+    };
+
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== "undefined") {
+      bc = new BroadcastChannel("bunniies-credits-sync");
+      bc.onmessage = () => {
+        void checkForUpdates(true);
+      };
+    }
+
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    window.addEventListener("pointerdown", markActive, { passive: true });
+    window.addEventListener("keydown", markActive, { passive: true });
+    window.addEventListener("scroll", markActive, { passive: true });
+
+    scheduleNext();
+
+    return () => {
+      disposed = true;
+      if (timerId) clearTimeout(timerId);
+      if (bc) bc.close();
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      window.removeEventListener("pointerdown", markActive);
+      window.removeEventListener("keydown", markActive);
+      window.removeEventListener("scroll", markActive);
+    };
+  }, [checkForUpdates]);
 
   useEffect(() => {
     if (!hasInteracted) return;
@@ -159,9 +334,15 @@ export function StorefrontClient({
         <section className="relative overflow-hidden rounded-3xl border border-rose-100 bg-gradient-to-br from-rose-50 via-white to-pink-50/60 p-5 sm:p-7 shadow-sm">
           <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
             <div className="max-w-xl">
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-xs font-semibold text-rose-600 border border-rose-100 shadow-2xs">
-                <ShieldCheck className="h-4 w-4" />
-                <span>อัปเดตหลักฐานโดยเจ้าของร้านโดยตรง 100%</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-xs font-semibold text-rose-600 border border-rose-100 shadow-2xs">
+                  <ShieldCheck className="h-4 w-4" />
+                  <span>อัปเดตหลักฐานโดยเจ้าของร้านโดยตรง 100%</span>
+                </div>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-700 border border-emerald-200">
+                  <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                  อัปเดตอัตโนมัติ
+                </span>
               </div>
               <h2 className="mt-3 font-[family-name:var(--font-display)] text-2xl sm:text-3xl font-bold text-zinc-900 leading-snug">
                 เครดิตรวมบริการร้าน Bunniies Store
@@ -469,6 +650,12 @@ export function StorefrontClient({
         onClose={() => setLightboxIndex(null)}
         onChangeIndex={(idx) => setLightboxIndex(idx)}
       />
+
+      {liveToast && (
+        <div className="fixed bottom-4 left-1/2 z-40 -translate-x-1/2 rounded-full bg-zinc-900/90 px-4 py-2 text-xs font-medium text-white shadow-lg backdrop-blur-xs">
+          อัปเดตรายการเครดิตล่าสุดแล้ว
+        </div>
+      )}
     </div>
   );
 }
