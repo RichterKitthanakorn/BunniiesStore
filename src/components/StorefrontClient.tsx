@@ -348,7 +348,6 @@ export function StorefrontClient({
               </h2>
               <p className="mt-1.5 text-sm text-zinc-600 leading-relaxed">
                 รวมรูปสลิปและรีวิวการให้บริการจริง แยกหมวดหมู่ชัดเจน ตรวจสอบได้ทุกขั้นตอน
-                เฉพาะเจ้าของร้านเท่านั้นที่เพิ่มหรือแก้ไขข้อมูลได้
               </p>
             </div>
 
