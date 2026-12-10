@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Noto_Sans_Thai, Prompt } from "next/font/google";
+import { FloatingLinePopup } from "@/components/FloatingLinePopup";
 import "./globals.css";
 
 const notoSansThai = Noto_Sans_Thai({
@@ -42,6 +43,7 @@ export default function RootLayout({
     <html lang="th" className={`${notoSansThai.variable} ${prompt.variable}`}>
       <body className="min-h-screen antialiased selection:bg-rose-200 selection:text-rose-950">
         {children}
+        <FloatingLinePopup />
       </body>
     </html>
   );
